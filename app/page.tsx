@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { Show, SignInButton } from "@clerk/nextjs";
-import { NewTopicForm } from "@/components/NewTopicForm";
+import { LinkedText } from "@/components/LinkedText";
+import { TopicForm } from "@/components/TopicForm";
+import { Videos } from "@/components/Videos";
 import { getTopics } from "@/lib/db";
 import Hero from "@/components/hero";
 
@@ -24,7 +26,7 @@ export default function HomePage() {
             </div>
           }
         >
-          <NewTopicForm />
+          <TopicForm />
         </Show>
       </Suspense>
 
@@ -45,22 +47,25 @@ async function TopicList() {
   return (
     <ul className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white/70 backdrop-blur dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/70">
       {list.map((topic) => (
-        <li key={topic.id}>
-          {/* The whole row is a link to the question's own page */}
-          <Link
-            href={`/topics/${topic.id}`}
-            className="block space-y-1 p-5 transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-indigo-50/60 dark:hover:bg-zinc-800/60"
-          >
-            <h2 className="font-medium text-indigo-700 dark:text-indigo-300">{topic.title}</h2>
-            {topic.description && (
-              <p className="line-clamp-2 whitespace-pre-wrap text-sm text-zinc-600 dark:text-zinc-400">
-                {topic.description}
-              </p>
-            )}
-            <p className="text-xs text-zinc-500">
-              asked by {topic.authorName} · {topic.createdAt.toLocaleString("en")}
+        <li
+          key={topic.id}
+          className="relative space-y-1 p-5 transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-indigo-50/60 dark:hover:bg-zinc-800/60"
+        >
+          <h2 className="wrap-break-word font-medium text-indigo-700 dark:text-indigo-300">
+            {/* after:inset-0 stretches this link over the whole row */}
+            <Link href={`/topics/${topic.id}`} className="after:absolute after:inset-0">
+              {topic.title}
+            </Link>
+          </h2>
+          {topic.description && (
+            <p className="line-clamp-2 whitespace-pre-wrap text-sm text-zinc-600 dark:text-zinc-400">
+              <LinkedText text={topic.description} />
             </p>
-          </Link>
+          )}
+          <Videos text={`${topic.title}\n${topic.description}`} max={1} />
+          <p className="text-xs text-zinc-500">
+            asked by {topic.authorName} · {topic.createdAt.toLocaleString("en")}
+          </p>
         </li>
       ))}
     </ul>

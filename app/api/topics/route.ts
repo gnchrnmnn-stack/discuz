@@ -1,7 +1,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { getAuthorName } from "@/lib/author";
 import { createImage, createTopic } from "@/lib/db";
-import { textField } from "@/lib/form";
+import { textField, topicError } from "@/lib/form";
 import { readImage } from "@/lib/images";
 
 // POST /api/topics  (form: title, description, image)  ->  creates a new topic
@@ -15,12 +15,8 @@ export async function POST(request: Request) {
   const title = textField(form, "title");
   const description = textField(form, "description");
 
-  if (title.length < 3 || title.length > 150) {
-    return Response.json({ error: "Title must be 3–150 characters." }, { status: 400 });
-  }
-  if (description.length > 5000) {
-    return Response.json({ error: "Description is too long." }, { status: 400 });
-  }
+  const error = topicError(title, description);
+  if (error) return Response.json({ error }, { status: 400 });
 
   const upload = await readImage(form);
   if (!upload.ok) {

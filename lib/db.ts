@@ -7,6 +7,7 @@ export type Topic = {
   title: string;
   description: string;
   imageId: string | null; // points to a row in "images"
+  authorId: string;
   authorName: string;
   createdAt: Date;
 };
@@ -15,6 +16,7 @@ export type Comment = {
   id: string;
   body: string;
   imageId: string | null;
+  authorId: string;
   authorName: string;
   createdAt: Date;
 };
@@ -50,8 +52,8 @@ function isId(id: string) {
   return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
 }
 
-const TOPIC_COLUMNS = `id, title, description, image_id as "imageId", author_name as "authorName", created_at as "createdAt"`;
-const COMMENT_COLUMNS = `id, body, image_id as "imageId", author_name as "authorName", created_at as "createdAt"`;
+const TOPIC_COLUMNS = `id, title, description, image_id as "imageId", author_id as "authorId", author_name as "authorName", created_at as "createdAt"`;
+const COMMENT_COLUMNS = `id, body, image_id as "imageId", author_id as "authorId", author_name as "authorName", created_at as "createdAt"`;
 
 // ---- Topics ----
 
@@ -76,6 +78,18 @@ export async function createTopic(
   return rows[0].id;
 }
 
+export async function updateTopic(
+  id: string,
+  topic: { title: string; description: string; imageId: string | null; authorId: string },
+) {
+  // The author_id check makes sure nobody can change someone else's question.
+  await query(
+    `update topics set title = $3, description = $4, image_id = $5
+     where id = $1 and author_id = $2`,
+    [id, topic.authorId, topic.title, topic.description, topic.imageId],
+  );
+}
+
 // ---- Comments ----
 
 export async function getComments(topicId: string) {
@@ -83,6 +97,12 @@ export async function getComments(topicId: string) {
     `select ${COMMENT_COLUMNS} from comments where topic_id = $1 order by created_at`, // oldest first
     [topicId],
   );
+}
+
+export async function getComment(id: string) {
+  if (!isId(id)) return null;
+  const rows = await query<Comment>(`select ${COMMENT_COLUMNS} from comments where id = $1`, [id]);
+  return rows[0] ?? null;
 }
 
 export async function createComment(
@@ -94,6 +114,18 @@ export async function createComment(
     [comment.topicId, comment.body, comment.imageId, comment.authorId, comment.authorName],
   );
   return rows[0].id;
+}
+
+export async function updateComment(
+  id: string,
+  comment: { body: string; imageId: string | null; authorId: string },
+) {
+  await query(`update comments set body = $3, image_id = $4 where id = $1 and author_id = $2`, [
+    id,
+    comment.authorId,
+    comment.body,
+    comment.imageId,
+  ]);
 }
 
 // ---- Images ----
@@ -113,4 +145,8 @@ export async function createImage(image: NewImage, authorId: string) {
     [image.data, image.contentType, authorId],
   );
   return rows[0].id;
+}
+
+export async function deleteImage(id: string) {
+  await query(`delete from images where id = $1`, [id]);
 }

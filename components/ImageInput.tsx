@@ -5,13 +5,19 @@ import { ImagePlus, X } from "lucide-react";
 import { IMAGE_SIZE_ERROR, IMAGE_TYPE_ERROR, IMAGE_TYPES, MAX_IMAGE_BYTES } from "@/lib/image-rules";
 import { shrinkImage } from "@/lib/shrink-image";
 
-export type PickedImage = { file: File; previewUrl: string };
+// file is missing when the image was already uploaded earlier (editing a post).
+export type PickedImage = { file?: File; previewUrl: string };
 
 type Props = {
   image: PickedImage | null;
   onChange: (image: PickedImage | null) => void;
   disabled?: boolean;
 };
+
+// The image a post already has, ready to show in the form.
+export function uploadedImage(id?: string | null): PickedImage | null {
+  return id ? { previewUrl: `/api/images/${id}` } : null;
+}
 
 // "Add image" button with a preview of the picked image.
 export function ImageInput({ image, onChange, disabled }: Props) {
