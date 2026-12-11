@@ -16,7 +16,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Discuz",
+  title: "Talksy",
   description: "Ask questions and learn from each other.",
 };
 
@@ -31,7 +31,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <header className="border-b border-zinc-200 dark:border-zinc-800">
             <div className="mx-auto flex h-16 max-w-3xl items-center justify-between px-4">
               <Link href="/" className="text-lg font-semibold">
-                Discuz
+                Talksy
               </Link>
               {/* Reading who is logged in happens per request, so it sits inside Suspense */}
               <Suspense fallback={<div className="h-9" />}>
