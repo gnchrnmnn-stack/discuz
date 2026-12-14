@@ -1,7 +1,36 @@
 import { auth } from "@clerk/nextjs/server";
-import { createImage, deleteImage, getTopic, updateTopic } from "@/lib/db";
+import { createImage, deleteImage, getComments, getTopic, updateTopic } from "@/lib/db";
 import { textField, topicError } from "@/lib/form";
 import { readImage } from "@/lib/images";
+
+// GET /api/topics/<id>  ->  one question and its comments as JSON
+export async function GET(_request: Request, { params }: RouteContext<"/api/topics/[id]">) {
+  const { id } = await params;
+  const topic = await getTopic(id);
+  if (!topic) {
+    return Response.json({ error: "This question does not exist." }, { status: 404 });
+  }
+  const comments = await getComments(topic.id);
+
+  // Only what the site already shows: authors' Clerk user ids stay on the server.
+  return Response.json({
+    topic: {
+      id: topic.id,
+      title: topic.title,
+      description: topic.description,
+      imageUrl: topic.imageId ? `/api/images/${topic.imageId}` : null,
+      authorName: topic.authorName,
+      createdAt: topic.createdAt,
+    },
+    comments: comments.map((comment) => ({
+      id: comment.id,
+      body: comment.body,
+      imageUrl: comment.imageId ? `/api/images/${comment.imageId}` : null,
+      authorName: comment.authorName,
+      createdAt: comment.createdAt,
+    })),
+  });
+}
 
 // PATCH /api/topics/<id>  (form: title, description, image, removeImage)  ->  edits your own topic
 export async function PATCH(request: Request, { params }: RouteContext<"/api/topics/[id]">) {
@@ -38,5 +67,6 @@ export async function PATCH(request: Request, { params }: RouteContext<"/api/top
   await updateTopic(topic.id, { title, description, imageId, authorId: userId });
   if (topic.imageId && topic.imageId !== imageId) await deleteImage(topic.imageId);
 
+  console.log(`[api] ${topic.authorName} edited question "${title}" (${topic.id})`);
   return Response.json({ id: topic.id });
 }

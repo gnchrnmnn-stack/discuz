@@ -38,5 +38,6 @@ export async function PATCH(request: Request, { params }: RouteContext<"/api/com
   await updateComment(comment.id, { body, imageId, authorId: userId });
   if (comment.imageId && comment.imageId !== imageId) await deleteImage(comment.imageId);
 
+  console.log(`[api] ${comment.authorName} edited comment ${comment.id}`);
   return Response.json({ id: comment.id });
 }

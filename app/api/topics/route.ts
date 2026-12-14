@@ -1,8 +1,26 @@
 import { auth } from "@clerk/nextjs/server";
 import { getAuthorName } from "@/lib/author";
-import { createImage, createTopic } from "@/lib/db";
+import { createImage, createTopic, getTopics } from "@/lib/db";
 import { textField, topicError } from "@/lib/form";
 import { readImage } from "@/lib/images";
+
+// GET /api/topics  ->  every question as JSON, newest first. Open it in the browser to see it.
+export async function GET() {
+  const topics = await getTopics();
+
+  // Only what the site already shows: the author's Clerk user id stays on the server.
+  return Response.json({
+    count: topics.length,
+    topics: topics.map((topic) => ({
+      id: topic.id,
+      title: topic.title,
+      description: topic.description,
+      imageUrl: topic.imageId ? `/api/images/${topic.imageId}` : null,
+      authorName: topic.authorName,
+      createdAt: topic.createdAt,
+    })),
+  });
+}
 
 // POST /api/topics  (form: title, description, image)  ->  creates a new topic
 export async function POST(request: Request) {
@@ -27,5 +45,7 @@ export async function POST(request: Request) {
   const imageId = upload.image ? await createImage(upload.image, userId) : null;
   const id = await createTopic({ title, description, imageId, authorId: userId, authorName });
 
+  // Shows up in the terminal running `npm run dev` (on Vercel: the project's Logs tab).
+  console.log(`[api] New question by ${authorName}: "${title}" (${id})`);
   return Response.json({ id }, { status: 201 });
 }

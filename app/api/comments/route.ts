@@ -31,5 +31,6 @@ export async function POST(request: Request) {
   const imageId = upload.image ? await createImage(upload.image, userId) : null;
   const id = await createComment({ topicId: topic.id, body, imageId, authorId: userId, authorName });
 
+  console.log(`[api] New comment by ${authorName} on "${topic.title}" (${id})`);
   return Response.json({ id }, { status: 201 });
 }

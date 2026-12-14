@@ -1,12 +1,14 @@
 import { attachDatabasePool } from "@vercel/functions";
-import { Pool, type QueryResultRow } from "pg";
+import { Binary, MongoClient, ObjectId, type WithId } from "mongodb";
 import { io } from "next/cache";
+
+// ---- What the rest of the app works with ----
 
 export type Topic = {
   id: string;
   title: string;
   description: string;
-  imageId: string | null; // points to a row in "images"
+  imageId: string | null; // points to a document in "images"
   authorId: string;
   authorName: string;
   createdAt: Date;
@@ -14,6 +16,7 @@ export type Topic = {
 
 export type Comment = {
   id: string;
+  topicId: string;
   body: string;
   imageId: string | null;
   authorId: string;
@@ -25,128 +28,168 @@ export type NewImage = { data: Buffer; contentType: string };
 
 type Author = { authorId: string; authorName: string };
 
-// Keep one pool of connections and reuse it, instead of connecting on every request.
-const globalForDb = globalThis as unknown as { pool?: Pool };
+// ---- How it is stored in MongoDB (database "discuz"). MongoDB adds the _id itself. ----
 
-function getPool() {
-  if (!globalForDb.pool) {
-    const connectionString = process.env.DATABASE_URL;
-    if (!connectionString) throw new Error("DATABASE_URL is missing from .env");
+type TopicDoc = {
+  title: string;
+  description: string;
+  imageId: ObjectId | null;
+  authorId: string;
+  authorName: string;
+  createdAt: Date;
+};
 
-    globalForDb.pool = new Pool({ connectionString });
-    attachDatabasePool(globalForDb.pool); // closes idle connections on Vercel
-  }
-  return globalForDb.pool;
-}
+type CommentDoc = {
+  topicId: ObjectId; // the topic this comment belongs to
+  body: string;
+  imageId: ObjectId | null;
+  authorId: string;
+  authorName: string;
+  createdAt: Date;
+};
 
-// Values always go in `values` ($1, $2, …), never inside the SQL text. That prevents SQL injection.
-async function query<Row extends QueryResultRow>(sql: string, values: unknown[] = []) {
+type ImageDoc = {
+  data: Binary; // the picture itself
+  contentType: string;
+  authorId: string;
+  createdAt: Date;
+};
+
+// Keep one client and reuse it, instead of connecting on every request.
+const globalForDb = globalThis as unknown as { mongo?: MongoClient };
+
+async function getDb() {
   // Tell Next.js a database call follows, so the page always shows fresh data.
   await io();
-  const result = await getPool().query<Row>(sql, values);
-  return result.rows;
+
+  if (!globalForDb.mongo) {
+    const uri = process.env.MONGODB_URI;
+    if (!uri) throw new Error("MONGODB_URI is missing from .env");
+
+    globalForDb.mongo = new MongoClient(uri, { maxIdleTimeMS: 5000, minPoolSize: 0 });
+    attachDatabasePool(globalForDb.mongo); // closes idle connections on Vercel
+  }
+  return globalForDb.mongo.db("discuz");
 }
 
-// Ids come from the URL, so they can be anything. Postgres throws an error on a badly formed one.
+const topics = async () => (await getDb()).collection<TopicDoc>("topics");
+const comments = async () => (await getDb()).collection<CommentDoc>("comments");
+const images = async () => (await getDb()).collection<ImageDoc>("images");
+
+// Ids come from the URL, so they can be anything. new ObjectId() throws on a badly formed one.
 function isId(id: string) {
-  return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+  return /^[0-9a-f]{24}$/i.test(id);
 }
 
-const TOPIC_COLUMNS = `id, title, description, image_id as "imageId", author_id as "authorId", author_name as "authorName", created_at as "createdAt"`;
-const COMMENT_COLUMNS = `id, body, image_id as "imageId", author_id as "authorId", author_name as "authorName", created_at as "createdAt"`;
+function toObjectId(id: string | null) {
+  return id ? new ObjectId(id) : null;
+}
+
+function toTopic({ _id, imageId, ...topic }: WithId<TopicDoc>): Topic {
+  return { ...topic, id: _id.toHexString(), imageId: imageId?.toHexString() ?? null };
+}
+
+function toComment({ _id, topicId, imageId, ...comment }: WithId<CommentDoc>): Comment {
+  return {
+    ...comment,
+    id: _id.toHexString(),
+    topicId: topicId.toHexString(),
+    imageId: imageId?.toHexString() ?? null,
+  };
+}
 
 // ---- Topics ----
 
 export async function getTopics() {
-  return query<Topic>(`select ${TOPIC_COLUMNS} from topics order by created_at desc limit 100`);
+  const docs = await (await topics()).find().sort({ createdAt: -1 }).limit(100).toArray();
+  return docs.map(toTopic);
 }
 
 export async function getTopic(id: string) {
   if (!isId(id)) return null;
-  const rows = await query<Topic>(`select ${TOPIC_COLUMNS} from topics where id = $1`, [id]);
-  return rows[0] ?? null;
+  const doc = await (await topics()).findOne({ _id: new ObjectId(id) });
+  return doc ? toTopic(doc) : null;
 }
 
 export async function createTopic(
   topic: { title: string; description: string; imageId: string | null } & Author,
 ) {
-  const rows = await query<{ id: string }>(
-    `insert into topics (title, description, image_id, author_id, author_name)
-     values ($1, $2, $3, $4, $5) returning id`,
-    [topic.title, topic.description, topic.imageId, topic.authorId, topic.authorName],
-  );
-  return rows[0].id;
+  const { insertedId } = await (await topics()).insertOne({
+    ...topic,
+    imageId: toObjectId(topic.imageId),
+    createdAt: new Date(),
+  });
+  return insertedId.toHexString();
 }
 
 export async function updateTopic(
   id: string,
   topic: { title: string; description: string; imageId: string | null; authorId: string },
 ) {
-  // The author_id check makes sure nobody can change someone else's question.
-  await query(
-    `update topics set title = $3, description = $4, image_id = $5
-     where id = $1 and author_id = $2`,
-    [id, topic.authorId, topic.title, topic.description, topic.imageId],
+  // Matching authorId too makes sure nobody can change someone else's question.
+  await (await topics()).updateOne(
+    { _id: new ObjectId(id), authorId: topic.authorId },
+    { $set: { title: topic.title, description: topic.description, imageId: toObjectId(topic.imageId) } },
   );
 }
 
 // ---- Comments ----
 
 export async function getComments(topicId: string) {
-  return query<Comment>(
-    `select ${COMMENT_COLUMNS} from comments where topic_id = $1 order by created_at`, // oldest first
-    [topicId],
-  );
+  if (!isId(topicId)) return [];
+  const docs = await (await comments())
+    .find({ topicId: new ObjectId(topicId) })
+    .sort({ createdAt: 1 }) // oldest first
+    .toArray();
+  return docs.map(toComment);
 }
 
 export async function getComment(id: string) {
   if (!isId(id)) return null;
-  const rows = await query<Comment>(`select ${COMMENT_COLUMNS} from comments where id = $1`, [id]);
-  return rows[0] ?? null;
+  const doc = await (await comments()).findOne({ _id: new ObjectId(id) });
+  return doc ? toComment(doc) : null;
 }
 
 export async function createComment(
   comment: { topicId: string; body: string; imageId: string | null } & Author,
 ) {
-  const rows = await query<{ id: string }>(
-    `insert into comments (topic_id, body, image_id, author_id, author_name)
-     values ($1, $2, $3, $4, $5) returning id`,
-    [comment.topicId, comment.body, comment.imageId, comment.authorId, comment.authorName],
-  );
-  return rows[0].id;
+  const { insertedId } = await (await comments()).insertOne({
+    ...comment,
+    topicId: new ObjectId(comment.topicId),
+    imageId: toObjectId(comment.imageId),
+    createdAt: new Date(),
+  });
+  return insertedId.toHexString();
 }
 
 export async function updateComment(
   id: string,
   comment: { body: string; imageId: string | null; authorId: string },
 ) {
-  await query(`update comments set body = $3, image_id = $4 where id = $1 and author_id = $2`, [
-    id,
-    comment.authorId,
-    comment.body,
-    comment.imageId,
-  ]);
+  await (await comments()).updateOne(
+    { _id: new ObjectId(id), authorId: comment.authorId },
+    { $set: { body: comment.body, imageId: toObjectId(comment.imageId) } },
+  );
 }
 
 // ---- Images ----
 
-export async function getImage(id: string) {
+export async function getImage(id: string): Promise<NewImage | null> {
   if (!isId(id)) return null;
-  const rows = await query<NewImage>(
-    `select data, content_type as "contentType" from images where id = $1`,
-    [id],
-  );
-  return rows[0] ?? null;
+  const doc = await (await images()).findOne({ _id: new ObjectId(id) });
+  return doc ? { data: Buffer.from(doc.data.buffer), contentType: doc.contentType } : null;
 }
 
 export async function createImage(image: NewImage, authorId: string) {
-  const rows = await query<{ id: string }>(
-    `insert into images (data, content_type, author_id) values ($1, $2, $3) returning id`,
-    [image.data, image.contentType, authorId],
-  );
-  return rows[0].id;
+  const { insertedId } = await (await images()).insertOne({
+    data: new Binary(image.data),
+    contentType: image.contentType,
+    authorId,
+    createdAt: new Date(),
+  });
+  return insertedId.toHexString();
 }
 
 export async function deleteImage(id: string) {
-  await query(`delete from images where id = $1`, [id]);
+  await (await images()).deleteOne({ _id: new ObjectId(id) });
 }
